@@ -1,11 +1,14 @@
 // Build: dist/bundle.mjs (self-contained ES module), dist/requirements.json, dist/config.schema.json.
-// Reads only local files and writes only dist/. No network.
-import { readFileSync, readdirSync, rmSync, mkdirSync, writeFileSync } from "node:fs";
+// The two JSON files are written by discord-bot-spec's generator, which validates them first and
+// writes them where package.json "exports" points. Reads only local files. No network.
+import { mkdirSync, readFileSync, rmSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { generate } from "discord-bot-spec/tools";
 import { build } from "esbuild";
 
 const root = new URL("../", import.meta.url);
 const pkg = JSON.parse(readFileSync(new URL("package.json", root), "utf8"));
-const common = { bundle: true, format: "esm", platform: "neutral", target: "es2022", charset: "utf8", logLevel: "warning", absWorkingDir: root.pathname };
+const common = { bundle: true, format: "esm", platform: "neutral", target: "es2022", charset: "utf8", logLevel: "warning", absWorkingDir: fileURLToPath(root) };
 
 rmSync(new URL("dist/", root), { recursive: true, force: true });
 mkdirSync(new URL("dist/", root));
@@ -16,18 +19,10 @@ for (const [file, out] of Object.entries(bundle.metafile.outputs)) {
   if (out.imports.length > 0) throw new Error(`${file} still imports ${out.imports.map((i) => i.path).join(", ")}`);
 }
 
-// 2. The two JSON files, generated from the same code (src/manifest.ts), without writing a temp file.
+// 2. The two JSON files, from the same code (src/manifest.ts), bundled in memory without a temp file.
 const manifest = await build({ ...common, entryPoints: ["src/manifest.ts"], write: false });
-const { buildRequirements, buildConfigSchema, migrationEntry } = await import(
+const { buildRequirements, buildConfigSchema } = await import(
   `data:text/javascript;base64,${Buffer.from(manifest.outputFiles[0].contents).toString("base64")}`
 );
-
-const migrations = [];
-for (const name of readdirSync(new URL("migrations/", root)).filter((f) => f.endsWith(".sql")).sort()) {
-  migrations.push(await migrationEntry(`migrations/${name}`, readFileSync(new URL(`migrations/${name}`, root), "utf8")));
-}
-
-const write = (name, value) => writeFileSync(new URL(`dist/${name}`, root), `${JSON.stringify(value, null, 2)}\n`);
-write("requirements.json", buildRequirements({ version: pkg.version, migrations }));
-write("config.schema.json", buildConfigSchema());
-console.log(`built dist/ for ${pkg.name} ${pkg.version}`);
+const out = await generate({ root: fileURLToPath(root), manifest: { buildRequirements, buildConfigSchema } });
+console.log(`built dist/ for ${pkg.name} ${pkg.version} (${out.requirementsPath}, ${out.configSchemaPath})`);

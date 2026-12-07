@@ -2,4 +2,3 @@
 // Not part of the published bundle.
 export { buildConfigSchema } from "./config.js";
 export { buildRequirements } from "./requirements.js";
-export { migrationEntry } from "discord-bot-kit";

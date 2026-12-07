@@ -25,6 +25,7 @@
   ],
   "scripts": {
     "build": "node scripts/build.mjs && node scripts/check-dist.mjs",
+    "prepack": "npm run build",
     "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.test.json",
     "test": "vitest run",
     "test:kit": "npm test -w discord-bot-kit",
@@ -35,6 +36,7 @@
     "@types/node": "^22.0.0",
     "ajv": "^8.17.1",
     "discord-bot-kit": "*",
+    "discord-bot-spec": "github:cfz-e/discord-bot-spec#61290ca30f372f6f4dfca0e1bfd44e019646a191",
     "esbuild": "^0.25.0",
     "typescript": "^5.9.0",
     "vitest": "^3.2.0"

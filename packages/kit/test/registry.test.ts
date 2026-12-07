@@ -4,7 +4,6 @@ import {
   DiscordHttpError,
   createDiscordRest,
   generated,
-  migrationEntry,
   permissionsBitfield,
   platformFilled,
   registerCommands,
@@ -68,16 +67,6 @@ describe("requirements helpers", () => {
     expect(permissionsBitfield(["VIEW_CHANNEL", "SEND_MESSAGES", "SEND_MESSAGES_IN_THREADS", "CREATE_PUBLIC_THREADS", "READ_MESSAGE_HISTORY", "ADD_REACTIONS"])).toBe("309237713984");
     expect(permissionsBitfield(["BYPASS_SLOWMODE"])).toBe((2n ** 52n).toString());
     expect(() => permissionsBitfield(["NOPE" as never])).toThrow("unknown Discord permission");
-  });
-
-  it("migrationEntry hashes after CRLF → LF and checks the path", async () => {
-    const lf = await migrationEntry("migrations/0001_init.sql", "CREATE TABLE t (x);\n");
-    const crlf = await migrationEntry("migrations/0001_init.sql", "CREATE TABLE t (x);\r\n");
-    expect(lf).toEqual(crlf);
-    expect(lf.name).toBe("0001_init.sql");
-    expect(lf.sha256).toMatch(/^[0-9a-f]{64}$/);
-    await expect(migrationEntry("../0001_x.sql", "")).rejects.toThrow();
-    await expect(migrationEntry("migrations/init.sql", "")).rejects.toThrow();
   });
 });
 

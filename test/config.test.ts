@@ -2,12 +2,12 @@ import { describe, expect, it } from "vitest";
 import { ConfigError } from "discord-bot-kit";
 import { createApp } from "../src/app.js";
 import { buildConfigSchema, parseConfig } from "../src/config.js";
-import { newAjv } from "./fixtures/spec/helpers.mjs";
+import { Ajv2020 } from "ajv/dist/2020.js";
 import { FAKE_BOT_TOKEN, newTestKey, sqliteWithMigrations, testConfig, testPorts } from "./support.js";
 
 const schema = buildConfigSchema({ gateway: true });
 // The bot's schema is validated as an ordinary JSON Schema; the x- annotations are not validation keywords.
-const ajv = newAjv();
+const ajv = new Ajv2020({ allErrors: true, strict: true, strictTypes: false, strictRequired: false });
 for (const keyword of ["x-secret", "x-generate", "x-platform-filled"]) ajv.addKeyword(keyword);
 const validate = ajv.compile(schema);
 
