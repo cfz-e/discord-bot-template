@@ -1,0 +1,42 @@
+{
+  "name": "discord-bot-template",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Minimal Discord bot following discord-bot-spec v1 (js-module). Use this repository as a template.",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "workspaces": [
+    "packages/*"
+  ],
+  "exports": {
+    ".": "./dist/bundle.mjs",
+    "./bundle": "./dist/bundle.mjs",
+    "./requirements.json": "./dist/requirements.json",
+    "./config.schema.json": "./dist/config.schema.json"
+  },
+  "files": [
+    "dist/bundle.mjs",
+    "dist/requirements.json",
+    "dist/config.schema.json",
+    "migrations"
+  ],
+  "scripts": {
+    "build": "node scripts/build.mjs && node scripts/check-dist.mjs",
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.test.json",
+    "test": "vitest run",
+    "test:kit": "npm test -w discord-bot-kit",
+    "check": "npm run typecheck && npm test && npm run build",
+    "register-commands": "node scripts/register-commands.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "ajv": "^8.17.1",
+    "discord-bot-kit": "*",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.9.0",
+    "vitest": "^3.2.0"
+  }
+}

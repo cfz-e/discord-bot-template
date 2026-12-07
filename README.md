@@ -1,0 +1,107 @@
+# discord-bot-template
+
+A minimal Discord bot that follows [discord-bot-spec](https://github.com/cfz-e/discord-bot-spec) v1 (`kind: "js-module"`). Use it as a starting point: click **Use this template** on GitHub, rename, write your commands, push a tag. The release workflow publishes the bot; a deployment platform that implements the spec runs it.
+
+What you get:
+
+- `/ping`: a slash command over Discord's Interactions endpoint (Ed25519 signature check, ephemeral reply, a counter in SQL).
+- An optional Gateway example: when someone @-mentions the bot, it replies. Events arrive from the platform's forwarder as signed [gateway protocol v1](https://github.com/cfz-e/discord-bot-spec/blob/master/spec/gateway-protocol/v1.md) requests, are queued, and answered by a job, with deduplication by event id.
+- A build that generates `dist/requirements.json` and `dist/config.schema.json` from the code, and a self-contained `dist/bundle.mjs`.
+- `packages/kit/`: the helpers the bot uses, as an npm workspace package named `discord-bot-kit` (see [packages/kit/README.md](packages/kit/README.md)).
+
+The bot uses Web standard APIs only (js-module v1 §1): no Node APIs, no environment variables, no files. Configuration arrives through `createApp(config, ports)`; SQL, the queue, the clock and the logger are ports the runtime provides.
+
+## Layout
+
+```
+src/
+  app.ts            createApp(config, ports) → fetch / handleJob / handleScheduled
+  commands.ts       slash command definitions
+  ping.ts           /ping
+  interactions.ts   POST /interactions
+  gateway.ts        POST /gateway-events, the mention-reply job, pruning of event ids
+  config.ts         config.schema.json built from code, and the runtime validation that uses it
+  requirements.ts   requirements.json built from code constants
+  limits.ts         the constants requirements.json publishes (queue limits, cron)
+  routes.ts         HTTP routes (router and requirements.json share them)
+  features.ts       GATEWAY_ENABLED switch
+migrations/         forward-only SQL migrations (SQLite)
+packages/kit/       discord-bot-kit: reusable helpers (workspace package, own tests)
+scripts/            build, dist check, command registration
+test/               bot tests; test/fixtures/spec/ = schemas and checks copied from the spec
+```
+
+## Create a new bot from this template
+
+1. **Use this template** on GitHub (or copy the repository), then `npm install`.
+2. Rename: `name` and `version` in `package.json` (the version is published in `requirements.json`), and the title in this README.
+3. Decide on Gateway events in `src/features.ts`:
+   - `GATEWAY_ENABLED = true` (default): the bot reacts to messages that mention it. Needs a bot user in the server, a queue and a schedule; the generated files declare all of that.
+   - `false`: slash commands only. `/gateway-events`, the queue, the schedule and the bot user disappear from the generated files. You can then delete `src/gateway.ts` and the `gateway_events` table from your first migration.
+4. Write your features:
+   - Commands: add them to `src/commands.ts` and handle them in `src/interactions.ts`. Answer within 3 seconds; for slow work return `deferReply()` and finish in a job.
+   - Gateway events: change the filter in `src/requirements.ts` (`gateway.events`, `filter.reasons`, `intents`) and the handling in `src/gateway.ts`.
+   - Database: add `migrations/NNNN_name.sql` files. Never edit a migration that was released; add a new one.
+   - Configuration: add fields in `src/config.ts` with the kit helpers: `secret(...)`, `generated("random-32", ...)`, `platformFilled("discord.application.id", ...)`. The same schema validates the configuration at start-up.
+   - Install information: `discord.install` in `src/requirements.ts`. List only the permissions your code needs; the platform turns them into an invite link.
+   - Limits: if your jobs need more time, larger payloads or longer delays, change `src/limits.ts`; `requirements.json` follows.
+5. `npm run check` (typecheck, tests, build). `dist/` now holds `bundle.mjs`, `requirements.json` and `config.schema.json`, already checked against the spec.
+
+### Discord application
+
+Create the application in the [Discord Developer Portal](https://discord.com/developers/applications) and give the bot token to the deployment platform; it fills the application ID, the Interactions public key, the public URL and the Gateway signer keys itself (`x-platform-filled`), and generates `storage.userIdKey` (`x-generate`). With Gateway enabled, no privileged intent is needed: messages that mention the bot carry their content anyway.
+
+Commands are registered with Discord either by the platform or by hand after a build:
+
+```bash
+DISCORD_APPLICATION_ID=<id> DISCORD_BOT_TOKEN=<token> DISCORD_GUILD_ID=<test guild, optional> npm run register-commands
+```
+
+Pass the token through the environment only (for example from a password manager), never on a command line that ends up in your shell history or in a file.
+
+## Release
+
+```bash
+npm version 0.2.0
+```
+
+```bash
+git push --follow-tags
+```
+
+Pushing a `vX.Y.Z` tag runs `.github/workflows/release.yml`: it checks that the tag matches `package.json`, runs typecheck, tests and build, and creates a GitHub Release with:
+
+| Asset | What it is |
+|---|---|
+| `<name>-<version>.tgz` | The package as `npm pack` produces it (js-module v1 §2): bundle, both JSON files, migrations |
+| `bundle.mjs` | Self-contained ES module exporting `createApp` |
+| `requirements.json` | What the bot needs: routes, SQL, queue, schedule, Gateway, install scopes and permissions |
+| `config.schema.json` | The bot's configuration, with `x-secret` / `x-generate` / `x-platform-filled` |
+| `SHA256SUMS` | Checksums of the files above |
+
+The workflow **only publishes**. It never deploys and holds no deployment credentials. A version with a hyphen (`v1.0.0-rc.1`) is marked as a pre-release. `.github/workflows/ci.yml` runs the same checks on every push and pull request.
+
+To publish to npm as well, remove `"private": true` from `package.json` and add an `npm publish` step; the package layout already follows js-module v1.
+
+## Deployment
+
+Deployment is the job of a platform that implements discord-bot-spec. Given a release, it reads `requirements.json` and `config.schema.json` without running the bot, provisions SQLite, the queue and the schedule, fills and validates the configuration, applies migrations, loads `bundle.mjs`, points the Discord Interactions URL at `/interactions`, delivers Gateway events to `/gateway-events`, and can build the invite link from `discord.install`. Nothing in this repository is specific to one platform.
+
+## Tests
+
+`npm test` runs the bot tests and the kit tests:
+
+- `test/ping.test.ts`: the `/ping` flow end to end through `app.fetch`, with real SQLite (`node:sqlite`, so Node 22.13 or later) and the real migrations; signature failures, wrong application, routing.
+- `test/gateway.test.ts`: signed Gateway events, queueing, the reply job, deduplication, rate limits, pruning.
+- `test/config.test.ts`: the configuration passes the published schema and the bot's own validation, and broken values are rejected by both.
+- `test/manifest.test.ts`: the generated JSON files pass the spec's schemas and deployer checks, with and without Gateway.
+- `test/boundaries.test.ts`: the bot imports the kit only as `discord-bot-kit`, never by path.
+- `packages/kit/test/`: verification against the spec's gateway protocol test vectors, Interactions verification, response helpers, command registration, requirements and config schema helpers.
+
+The kit also has a boundary test: it may import only its own modules, never the bot or another package.
+
+Keys used in tests are generated per run, except the published TEST ONLY key pair in the spec's test vectors.
+
+## License
+
+[MIT](LICENSE)

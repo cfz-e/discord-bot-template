@@ -1,0 +1,14 @@
+{
+  "name": "discord-bot-kit",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Small helpers for Discord bots that follow discord-bot-spec v1: request verification, interaction responses, command registration, requirements and config schema helpers. Web standard APIs only.",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "test": "vitest run"
+  }
+}
