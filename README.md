@@ -5,7 +5,7 @@ A minimal Discord bot that follows [discord-bot-spec](https://github.com/cfz-e/d
 What you get:
 
 - `/ping`: a slash command over Discord's Interactions endpoint (Ed25519 signature check, ephemeral reply, a counter in SQL).
-- An optional Gateway example: when someone @-mentions the bot, it replies. Events arrive from the platform's forwarder as signed [gateway protocol v1](https://github.com/cfz-e/discord-bot-spec/blob/master/spec/gateway-protocol/v1.md) requests, are queued, and answered by a job, with deduplication by event id.
+- An optional Gateway example: when someone @-mentions the bot, it replies. The bot declares which events it wants as a filter rule in `requirements.json`; they arrive from the platform's forwarder as signed [gateway protocol v1](https://github.com/cfz-e/discord-bot-spec/blob/master/spec/gateway-protocol/v1.md) requests, are queued, and answered by a job, with deduplication by event id.
 - A build that generates `dist/requirements.json` and `dist/config.schema.json` from the code, and a self-contained `dist/bundle.mjs`.
 - `packages/kit/`: the helpers the bot uses, as an npm workspace package named `discord-bot-kit` (see [packages/kit/README.md](packages/kit/README.md)).
 
@@ -40,7 +40,7 @@ test/               bot tests (spec schemas and checks come from the discord-bot
    - `false`: slash commands only. `/gateway-events`, the queue, the schedule and the bot user disappear from the generated files. You can then delete `src/gateway.ts` and the `gateway_events` table from your first migration.
 4. Write your features:
    - Commands: add them to `src/commands.ts` and handle them in `src/interactions.ts`. Answer within 3 seconds; for slow work return `deferReply()` and finish in a job.
-   - Gateway events: change the filter in `src/requirements.ts` (`gateway.events`, `filter.reasons`, `intents`) and the handling in `src/gateway.ts`.
+   - Gateway events: change `gateway.rules` and `intents` in `src/requirements.ts`, and the handling in `src/gateway.ts`. Each rule has a `name`, the `events` it applies to, and a `when` condition written in CEL ([gateway filter rules v1](https://github.com/cfz-e/discord-bot-spec/blob/master/spec/gateway-filter/v1.md)); the platform's forwarder delivers an event when a rule matches, with that rule's `name` as `reason`. Besides messages, rules can select members joining a server (`GUILD_MEMBER_ADD`, privileged `GUILD_MEMBERS` intent) and reactions (`MESSAGE_REACTION_ADD` / `MESSAGE_REACTION_REMOVE`, `GUILD_MESSAGE_REACTIONS` intent). Those events can arrive more than once with different ids, so handle them idempotently. Rules that need tracked threads or DM channels also declare `gateway.tracking`.
    - Database: add `migrations/NNNN_name.sql` files. Never edit a migration that was released; add a new one.
    - Configuration: add fields in `src/config.ts` with the kit helpers: `secret(...)`, `generated("random-32", ...)`, `platformFilled("discord.application.id", ...)`. The same schema validates the configuration at start-up.
    - Install information: `discord.install` in `src/requirements.ts`. List only the permissions your code needs; the platform turns them into an invite link.
@@ -95,8 +95,9 @@ Deployment is the job of a platform that implements discord-bot-spec. Given a re
 - `test/gateway.test.ts`: signed Gateway events, queueing, the reply job, deduplication, rate limits, pruning.
 - `test/config.test.ts`: the configuration passes the published schema and the bot's own validation, and broken values are rejected by both.
 - `test/manifest.test.ts`: the generated JSON files pass the spec's schemas and deployer checks, with and without Gateway.
+- `test/gateway-rules.test.ts`: the Gateway filter rules pass the spec's checks, and the spec's reference evaluator delivers exactly the mentions among the spec's filter test vectors.
 - `test/boundaries.test.ts`: the bot imports the kit only as `discord-bot-kit`, never by path.
-- `packages/kit/test/`: verification against the spec's gateway protocol test vectors, Interactions verification, response helpers, command registration, requirements and config schema helpers.
+- `packages/kit/test/`: verification against the spec's gateway protocol test vectors (including the session-based event ids of member and reaction events), Interactions verification, response helpers, command registration, requirements and config schema helpers.
 
 The kit also has a boundary test: it may import only its own modules, never the bot or another package.
 

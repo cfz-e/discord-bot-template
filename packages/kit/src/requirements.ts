@@ -4,6 +4,8 @@
  * `dist/requirements.json`.
  */
 
+import type { GatewayEventType } from "./gateway.js";
+
 export const REQUIREMENTS_SCHEMA_URL = "https://cfz-e.github.io/discord-bot-spec/schemas/requirements/v1.json";
 
 export type HttpMethod = "GET" | "HEAD" | "POST" | "PUT" | "PATCH" | "DELETE" | "OPTIONS";
@@ -41,12 +43,34 @@ export interface Requirements {
   schedule?: { cron: string };
   gateway?: {
     protocol: 1;
-    events: ("MESSAGE_CREATE" | "MESSAGE_UPDATE" | "MESSAGE_DELETE" | "MESSAGE_DELETE_BULK" | "THREAD_DELETE")[];
     intents: number;
-    filter: { reasons: ("mention" | "reply" | "thread" | "dm")[] };
+    /** 1–32 rules, in evaluation order: the first match decides `reason` (gateway filter rules v1 §2). */
+    rules: GatewayRule[];
+    tracking?: GatewayTracking;
   };
   discord?: { install: { guild?: GuildInstall; user?: UserInstall } };
   [extension: `x-${string}`]: unknown;
+}
+
+/**
+ * One filter rule (gateway filter rules v1 §1). The forwarder delivers an event when `when`, a CEL
+ * expression over `t`, `d` and `bot`, evaluates to `true`, and sends `name` as the event's `reason`.
+ */
+export interface GatewayRule {
+  /** `^[a-z][a-z0-9_-]{0,31}$`, unique within the rules. */
+  name: string;
+  /** Event types the rule applies to (gateway protocol v1 §2), without duplicates. */
+  events: GatewayEventType[];
+  /** CEL expression in the profile of gateway filter rules v1 §3, at most 2048 UTF-8 bytes. */
+  when: string;
+}
+
+/** State the forwarder keeps for the rules (gateway filter rules v1 §5); each entry for at least `days` (1–365). */
+export interface GatewayTracking {
+  /** Fills `bot.threads`. Needs the GUILDS intent. */
+  threads?: { days: number };
+  /** Fills `bot.dm_channels`. Needs the DIRECT_MESSAGES intent. */
+  dmChannels?: { days: number };
 }
 
 /**
@@ -89,6 +113,7 @@ export const GatewayIntents = {
   GUILD_MESSAGES: 1 << 9,
   GUILD_MESSAGE_REACTIONS: 1 << 10,
   DIRECT_MESSAGES: 1 << 12,
+  DIRECT_MESSAGE_REACTIONS: 1 << 13,
   MESSAGE_CONTENT: 1 << 15,
 } as const;
 

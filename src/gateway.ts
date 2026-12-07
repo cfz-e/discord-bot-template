@@ -1,6 +1,6 @@
 import { createDiscordRest, textResponse, verifyGatewayRequest, type Job, type JsonValue } from "discord-bot-kit";
 import type { Context } from "./context.js";
-import { EVENT_ID_RETENTION_MS, MAX_ENQUEUE_DELAY_SECONDS, MAX_JOB_PAYLOAD_BYTES } from "./limits.js";
+import { EVENT_ID_RETENTION_MS, MAX_ENQUEUE_DELAY_SECONDS, MAX_JOB_PAYLOAD_BYTES, MENTION_RULE } from "./limits.js";
 
 export const MENTION_REPLY_JOB = "mention-reply";
 
@@ -29,7 +29,7 @@ export async function handleGatewayRequest(req: Request, ctx: Context): Promise<
     return textResponse(verified.status, "invalid request");
   }
   const { envelope, known } = verified;
-  if (!known || envelope.type !== "MESSAGE_CREATE" || envelope.reason !== "mention") return new Response(null, { status: 204 });
+  if (!known || envelope.type !== "MESSAGE_CREATE" || envelope.reason !== MENTION_RULE) return new Response(null, { status: 204 });
 
   const data = envelope.data as { id?: unknown; channel_id?: unknown; author?: { bot?: unknown } };
   // Second safeguard on top of the forwarder: never answer bots (§4.7).

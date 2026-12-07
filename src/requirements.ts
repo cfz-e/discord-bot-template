@@ -10,7 +10,7 @@ import {
 } from "discord-bot-kit";
 import { COMMANDS } from "./commands.js";
 import { FEATURES, type Features } from "./features.js";
-import { MAX_ENQUEUE_DELAY_SECONDS, MAX_JOB_PAYLOAD_BYTES, MIN_JOB_ATTEMPTS, MIN_JOB_MINUTES, SCHEDULE_CRON } from "./limits.js";
+import { MAX_ENQUEUE_DELAY_SECONDS, MAX_JOB_PAYLOAD_BYTES, MENTION_RULE, MIN_JOB_ATTEMPTS, MIN_JOB_MINUTES, SCHEDULE_CRON } from "./limits.js";
 import { routes } from "./routes.js";
 
 /**
@@ -47,10 +47,21 @@ export function buildRequirements(opts: { version: string; migrations: Migration
           schedule: { cron: SCHEDULE_CRON },
           gateway: {
             protocol: GATEWAY_PROTOCOL_VERSION,
-            events: ["MESSAGE_CREATE"],
-            // Messages that mention the bot carry their content without the privileged MESSAGE_CONTENT intent.
-            intents: GatewayIntents.GUILD_MESSAGES,
-            filter: { reasons: ["mention"] },
+            // GUILD_MESSAGES: messages in servers. GUILDS: lets the forwarder know the bot's managed role,
+            // for role mentions (bot.role_ids). Messages that mention the bot carry their content without
+            // the privileged MESSAGE_CONTENT intent.
+            intents: GatewayIntents.GUILDS | GatewayIntents.GUILD_MESSAGES,
+            rules: [
+              {
+                // Server messages that mention the bot or its managed role (gateway filter rules v1).
+                // Guard optional fields with has(): an absent field makes a rule fail, not match.
+                name: MENTION_RULE,
+                events: ["MESSAGE_CREATE"],
+                when:
+                  "has(d.guild_id) && ((has(d.mentions) && d.mentions.exists(m, m.id == bot.user_id)) || " +
+                  "(has(d.mention_roles) && d.mention_roles.exists(r, r in bot.role_ids)))",
+              },
+            ],
           },
         } as const
       : {}),

@@ -25,10 +25,10 @@ Until then, keep changes here generic and covered by `test/`, so the extraction 
 |---|---|---|
 | `ed25519.ts` | `verifyEd25519` (signature over `timestamp + raw body`, optional time window), `isUsableEd25519PublicKeyHex` (rejects small-order and non-canonical keys) | gateway protocol v1 §1.1 |
 | `interactions.ts` | `verifyInteractionRequest(req, { publicKeyHex })`, `pong()`, `reply()`, `deferReply()`, `interactionUser()`, interaction and response type constants | Discord Interactions |
-| `gateway.ts` | `verifyGatewayRequest(req, opts)`: signature, time window, version, `app_id`, deterministic event id in one call; `deriveGatewayEventId` | gateway protocol v1 §3–§4 |
+| `gateway.ts` | `verifyGatewayRequest(req, opts)`: signature, time window, version, `app_id`, event id in one call; `checkGatewayEventId` (recomputes content-based ids, checks the form `{app_id}:{type}:{session}:{seq}` of the session-based ids of `GUILD_MEMBER_ADD` and the reaction events), `deriveGatewayEventId` (content-based types only); `GATEWAY_EVENT_TYPES`, `GATEWAY_SESSION_EVENT_TYPES` | gateway protocol v1 §2–§4 |
 | `commands.ts` | `registerCommands({ applicationId, botToken, commands, guildId? })` (bulk overwrite), command types | Discord application commands |
 | `rest.ts` | `createDiscordRest({ botToken })`; errors carry `status` and, for 429/5xx, `retryAfterSeconds` (js-module delayed redelivery) | js-module v1 §3.2 |
-| `requirements.ts` | `Requirements` type, `defineRequirements`, `PERMISSION_BITS` / `permissionsBitfield`, `GatewayIntents` | requirements v1 |
+| `requirements.ts` | `Requirements` type (with `GatewayRule` and `GatewayTracking` for `gateway.rules` / `gateway.tracking`), `defineRequirements`, `PERMISSION_BITS` / `permissionsBitfield`, `GatewayIntents` | requirements v1, gateway filter rules v1 §1, §5 |
 | `config-schema.ts` | `secret()`, `generated()`, `platformFilled()`, `PATTERNS`, and `validateConfig(schema, value)`: validates with the same schema object that is published, reporting location + keyword only (never values) | config-schema v1 |
 | `js-module.ts` | `Ports`, `App`, `Job`, `SqlExecutor`, `Logger` types | js-module v1 §3–§4 |
 | `http.ts` | `json()`, `textResponse()`, `readBody()` (size-limited raw bytes), `parseJsonBytes()` | |
