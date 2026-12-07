@@ -28,7 +28,7 @@ Until then, keep changes here generic and covered by `test/`, so the extraction 
 | `gateway.ts` | `verifyGatewayRequest(req, opts)`: signature, time window, version, `app_id`, deterministic event id in one call; `deriveGatewayEventId` | gateway protocol v1 §3–§4 |
 | `commands.ts` | `registerCommands({ applicationId, botToken, commands, guildId? })` (bulk overwrite), command types | Discord application commands |
 | `rest.ts` | `createDiscordRest({ botToken })`; errors carry `status` and, for 429/5xx, `retryAfterSeconds` (js-module delayed redelivery) | js-module v1 §3.2 |
-| `requirements.ts` | `Requirements` type, `defineRequirements`, `migrationEntry` (name + SHA-256 after CRLF→LF), `PERMISSION_BITS` / `permissionsBitfield`, `GatewayIntents` | requirements v1 |
+| `requirements.ts` | `Requirements` type, `defineRequirements`, `PERMISSION_BITS` / `permissionsBitfield`, `GatewayIntents` | requirements v1 |
 | `config-schema.ts` | `secret()`, `generated()`, `platformFilled()`, `PATTERNS`, and `validateConfig(schema, value)`: validates with the same schema object that is published, reporting location + keyword only (never values) | config-schema v1 |
 | `js-module.ts` | `Ports`, `App`, `Job`, `SqlExecutor`, `Logger` types | js-module v1 §3–§4 |
 | `http.ts` | `json()`, `textResponse()`, `readBody()` (size-limited raw bytes), `parseJsonBytes()` | |

@@ -41,6 +41,8 @@ jobs:
         run: |
           mkdir release
           npm pack --pack-destination release
+          # Check the tarball itself (what a deployer reads); no release if it fails.
+          npx --no-install discord-bot-spec check release/*.tgz
           cp dist/bundle.mjs dist/requirements.json dist/config.schema.json release/
           (cd release && sha256sum -- * > SHA256SUMS)
           cat release/SHA256SUMS

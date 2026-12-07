@@ -28,7 +28,7 @@ src/
 migrations/         forward-only SQL migrations (SQLite)
 packages/kit/       discord-bot-kit: reusable helpers (workspace package, own tests)
 scripts/            build, dist check, command registration
-test/               bot tests; test/fixtures/spec/ = schemas and checks copied from the spec
+test/               bot tests (spec schemas and checks come from the discord-bot-spec package)
 ```
 
 ## Create a new bot from this template

@@ -1,35 +1,31 @@
 import { createHash } from "node:crypto";
-import { readFileSync, readdirSync } from "node:fs";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { migrationEntry, permissionsBitfield } from "discord-bot-kit";
+import { permissionsBitfield } from "discord-bot-kit";
+import { readMigrations, validateConfigSchema, validateRequirements } from "discord-bot-spec/tools";
 import { buildConfigSchema } from "../src/config.js";
 import { buildRequirements } from "../src/requirements.js";
-import { configSchemaChecks, newAjv, readJson, requirementsChecks } from "./fixtures/spec/helpers.mjs";
 
 const root = new URL("../", import.meta.url);
-const ajv = newAjv();
-const validateRequirements = ajv.compile(readJson("spec/schemas/requirements/v1.json"));
-const validateConfigSchema = ajv.compile(readJson("spec/schemas/config-schema/v1.json"));
 
-async function migrations() {
-  const names = readdirSync(new URL("migrations/", root)).filter((f) => f.endsWith(".sql")).sort();
-  return Promise.all(names.map((n) => migrationEntry(`migrations/${n}`, readFileSync(new URL(`migrations/${n}`, root), "utf8"))));
+/** The same list the build passes in: discord-bot-spec reads migrations/ (requirements v1 §4). */
+function migrations() {
+  return readMigrations(fileURLToPath(root));
 }
 
 describe.each([{ gateway: true }, { gateway: false }])("generated files, gateway=$gateway", (features) => {
-  it("requirements.json and config.schema.json pass the spec schemas and deployer checks", async () => {
-    const req = buildRequirements({ version: "1.2.3", migrations: await migrations(), features });
+  it("requirements.json and config.schema.json pass the spec schemas and deployer checks", () => {
+    const req = buildRequirements({ version: "1.2.3", migrations: migrations(), features });
     const cfg = buildConfigSchema(features);
-    expect(validateRequirements(req), ajv.errorsText(validateRequirements.errors)).toBe(true);
-    expect(validateConfigSchema(cfg), ajv.errorsText(validateConfigSchema.errors)).toBe(true);
-    expect(configSchemaChecks(cfg)).toEqual([]);
-    expect(requirementsChecks(req, cfg)).toEqual([]);
+    expect(validateConfigSchema(cfg)).toEqual([]);
+    expect(validateRequirements(req, cfg)).toEqual([]);
   });
 });
 
 describe("requirements content", () => {
-  it("lists the migrations with the spec's checksum rule", async () => {
-    const req = buildRequirements({ version: "1.2.3", migrations: await migrations(), features: { gateway: true } });
+  it("lists the migrations with the spec's checksum rule", () => {
+    const req = buildRequirements({ version: "1.2.3", migrations: migrations(), features: { gateway: true } });
     const listed = req.sql!.migrations;
     expect(listed.map((m) => m.name)).toContain("0001_init.sql");
     for (const m of listed) {

@@ -1,5 +1,3 @@
-import { sha256Hex } from "./hex.js";
-
 /**
  * Types and helpers for requirements v1 (discord-bot-spec `spec/requirements/v1.md`). A bot builds
  * its requirements object from the constants its code uses, and its build writes it to
@@ -93,18 +91,6 @@ export const GatewayIntents = {
   DIRECT_MESSAGES: 1 << 12,
   MESSAGE_CONTENT: 1 << 15,
 } as const;
-
-const MIGRATION_PATH_RE = /^migrations\/(\d{4}_[a-z0-9_]+\.sql)$/;
-
-/**
- * One `sql.migrations` entry (requirements v1 §4): name = last path segment, sha256 over the
- * content after normalizing CRLF to LF. `path` is relative to the package root.
- */
-export async function migrationEntry(path: string, content: string): Promise<Migration> {
-  const m = MIGRATION_PATH_RE.exec(path);
-  if (!m) throw new Error(`migration path ${path} must look like migrations/NNNN_name.sql`);
-  return { name: m[1]!, path, sha256: await sha256Hex(content.replace(/\r\n/g, "\n")) };
-}
 
 /** Identity function that type-checks a requirements object. */
 export function defineRequirements<R extends Requirements>(r: R): R {
