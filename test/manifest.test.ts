@@ -34,7 +34,7 @@ describe("requirements content", () => {
     }
   });
 
-  it("with Gateway: bot user with minimal permissions, queue, schedule, mention-only filter", async () => {
+  it("with Gateway: bot user with minimal permissions, queue, schedule, one mention rule", async () => {
     const req = buildRequirements({ version: "1.2.3", migrations: [], features: { gateway: true } });
     expect(req.discord?.install.guild).toEqual({
       scopes: ["bot", "applications.commands"],
@@ -42,7 +42,9 @@ describe("requirements content", () => {
     });
     expect(permissionsBitfield(req.discord!.install.guild!.permissions!)).toBe(String(1024 + 2048 + 65536));
     expect(req.discord?.install.user).toEqual({ scopes: ["applications.commands"] });
-    expect(req.gateway).toEqual({ protocol: 1, events: ["MESSAGE_CREATE"], intents: 512, filter: { reasons: ["mention"] } });
+    expect(req.gateway).toMatchObject({ protocol: 1, intents: 1 + 512 });
+    expect(req.gateway?.rules.map((r) => [r.name, r.events])).toEqual([["mention", ["MESSAGE_CREATE"]]]);
+    expect(req.gateway?.tracking).toBeUndefined();
     expect(req.queue && req.schedule).toBeTruthy();
     expect(req.http.routes.map((r) => r.role)).toEqual(["discord-interactions", "gateway-events"]);
   });

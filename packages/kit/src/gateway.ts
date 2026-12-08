@@ -4,16 +4,32 @@ import { parseJsonBytes, readBody } from "./http.js";
 
 /**
  * Bot side of gateway protocol v1 (discord-bot-spec `spec/gateway-protocol/v1.md`): verifies a
- * `POST /gateway-events` request (§4 checks 1–3) and derives deterministic event ids (§3).
+ * `POST /gateway-events` request (§4 checks 1–3) and checks deterministic event ids (§3).
  * Deduplication (§4.4) and "2xx first, then process" (§4.5) are up to the bot.
+ *
+ * Which events arrive, and their `reason`, is decided by the bot's own filter rules (requirements
+ * `gateway.rules`, gateway filter rules v1): `reason` is the `name` of the rule that matched.
  */
 
 export const GATEWAY_PROTOCOL_VERSION = 1;
-export const GATEWAY_EVENT_TYPES = ["MESSAGE_CREATE", "MESSAGE_UPDATE", "MESSAGE_DELETE", "MESSAGE_DELETE_BULK", "THREAD_DELETE"] as const;
-export const GATEWAY_REASONS = ["mention", "reply", "thread", "dm"] as const;
+export const GATEWAY_EVENT_TYPES = [
+  "MESSAGE_CREATE",
+  "MESSAGE_UPDATE",
+  "MESSAGE_DELETE",
+  "MESSAGE_DELETE_BULK",
+  "THREAD_DELETE",
+  "GUILD_MEMBER_ADD",
+  "MESSAGE_REACTION_ADD",
+  "MESSAGE_REACTION_REMOVE",
+] as const;
+/**
+ * Types whose event id is `{app_id}:{type}:{session}:{seq}` (§3). `session` comes from the
+ * forwarder's Gateway session, so a bot can check the form of these ids but not recompute them.
+ */
+export const GATEWAY_SESSION_EVENT_TYPES = ["GUILD_MEMBER_ADD", "MESSAGE_REACTION_ADD", "MESSAGE_REACTION_REMOVE"] as const;
 
 export type GatewayEventType = (typeof GATEWAY_EVENT_TYPES)[number];
-export type GatewayReason = (typeof GATEWAY_REASONS)[number];
+export type GatewaySessionEventType = (typeof GATEWAY_SESSION_EVENT_TYPES)[number];
 
 export interface GatewayEnvelope {
   v: 1;
@@ -53,6 +69,7 @@ export interface VerifyGatewayOptions {
 const MAX_GATEWAY_BODY_BYTES = 4 * 1024 * 1024;
 const APP_ID_RE = /^\d{1,20}$/;
 const isKnownType = (t: string): t is GatewayEventType => (GATEWAY_EVENT_TYPES as readonly string[]).includes(t);
+const isSessionType = (t: string): t is GatewaySessionEventType => (GATEWAY_SESSION_EVENT_TYPES as readonly string[]).includes(t);
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
 /** Verifies a gateway protocol v1 request. Only envelopes that passed every check are returned. */
@@ -99,8 +116,7 @@ export async function verifyGatewayBody(
   if (envelope.app_id !== opts.expectedAppId) return { ok: false, reason: "wrong_app", status: 403 };
   if (!isKnownType(envelope.type)) return { ok: true, envelope, known: false };
 
-  const expected = await deriveGatewayEventId(envelope);
-  if (expected === null || expected !== envelope.id) return { ok: false, reason: "event_id_invalid", status: 400 };
+  if (!(await checkGatewayEventId(envelope))) return { ok: false, reason: "event_id_invalid", status: 400 };
   return { ok: true, envelope, known: true };
 }
 
@@ -110,7 +126,31 @@ function compareSnowflakes(a: string, b: string): number {
   return a.length !== b.length ? a.length - b.length : a < b ? -1 : a > b ? 1 : 0;
 }
 
-/** Deterministic event id (§3); null when the data lacks the fields the rule needs. */
+/**
+ * Whether `env.id` follows the event id rules of §3 for a known type (§4 obligation 3). For the
+ * content-based types the id is recomputed from `data`; for the session-based types (`GUILD_MEMBER_ADD`,
+ * `MESSAGE_REACTION_ADD`, `MESSAGE_REACTION_REMOVE`) only its form is checked: `{app_id}:{type}:` with the
+ * envelope's `app_id` and `type`, a `session` of exactly 16 characters `0-9a-f`, and `:{seq}` with the
+ * envelope's `seq`, which must be a non-negative integer (not `null`). False for unknown types.
+ */
+export async function checkGatewayEventId(env: Pick<GatewayEnvelope, "id" | "app_id" | "type" | "seq" | "data">): Promise<boolean> {
+  if (isSessionType(env.type)) {
+    const { id, app_id, type, seq } = env;
+    if (typeof seq !== "number" || !Number.isSafeInteger(seq) || seq < 0) return false;
+    const prefix = `${app_id}:${type}:`;
+    if (!id.startsWith(prefix)) return false;
+    const m = /^[0-9a-f]{16}:(\d+)$/.exec(id.slice(prefix.length));
+    return m !== null && m[1] === String(seq);
+  }
+  const expected = await deriveGatewayEventId(env);
+  return expected !== null && expected === env.id;
+}
+
+/**
+ * Deterministic event id (§3) of a content-based type, computed from `data`; null when the data lacks
+ * the fields the rule needs, for unknown types, and for the session-based types, whose id only the
+ * forwarder can compute (use {@link checkGatewayEventId} for those).
+ */
 export async function deriveGatewayEventId(env: Pick<GatewayEnvelope, "app_id" | "type" | "data">): Promise<string | null> {
   const { app_id, type, data } = env;
   switch (type) {
