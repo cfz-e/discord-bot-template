@@ -41,6 +41,8 @@ export interface JsonSchema {
   "x-secret"?: true;
   "x-generate"?: GenerateKind;
   "x-platform-filled"?: PlatformFilledSource;
+  /** Feature switch (§9): only on a boolean with a boolean default, never with the other x- annotations. */
+  "x-toggle"?: true;
 }
 
 export const PATTERNS = {
@@ -75,7 +77,7 @@ export interface ConfigIssue {
   keyword: string;
 }
 
-const ANNOTATIONS = new Set(["$schema", "title", "description", "default", "examples", "x-secret", "x-generate", "x-platform-filled"]);
+const ANNOTATIONS = new Set(["$schema", "title", "description", "default", "examples", "x-secret", "x-generate", "x-platform-filled", "x-toggle"]);
 const KNOWN = new Set([
   ...ANNOTATIONS, "type", "properties", "required", "additionalProperties", "items", "minItems", "maxItems",
   "uniqueItems", "minLength", "maxLength", "pattern", "enum", "const", "minimum", "maximum",
@@ -102,12 +104,25 @@ function typeOk(type: NonNullable<JsonSchema["type"]>, v: unknown): boolean {
 }
 
 /**
+ * `x-toggle` (§9) does not change validation, but the subschema that carries it has to be a boolean
+ * with a boolean default and none of the other x- annotations. A schema that breaks this is a mistake
+ * in the bot, so it throws like an unsupported keyword instead of being reported as a config issue.
+ */
+function checkToggle(schema: JsonSchema): void {
+  if (!Object.hasOwn(schema, "x-toggle")) return;
+  const ok = schema["x-toggle"] === true && schema.type === "boolean" && typeof schema.default === "boolean" &&
+    !["x-secret", "x-generate", "x-platform-filled"].some((k) => Object.hasOwn(schema, k));
+  if (!ok) throw new Error("validateConfig: x-toggle must be true, on a boolean with a boolean default, without x-secret, x-generate or x-platform-filled");
+}
+
+/**
  * Validates `value` against `schema` (the subset of JSON Schema in {@link JsonSchema}; any other
  * keyword throws, so an unsupported rule can never be skipped silently). Issues carry only the
  * location and keyword, never values, so they are safe to log even for secrets.
  */
 export function validateConfig(schema: JsonSchema, value: unknown, path = ""): ConfigIssue[] {
   for (const k of Object.keys(schema)) if (!KNOWN.has(k)) throw new Error(`validateConfig: unsupported keyword ${k}`);
+  checkToggle(schema);
   const issues: ConfigIssue[] = [];
   const fail = (keyword: string, at = path) => issues.push({ path: at || "/", keyword });
 
@@ -138,9 +153,11 @@ export function validateConfig(schema: JsonSchema, value: unknown, path = ""): C
     if (schema.items) value.forEach((v, i) => issues.push(...validateConfig(schema.items!, v, pointer(path, i))));
   }
   if (isObject(value)) {
-    for (const r of schema.required ?? []) if (!(r in value)) fail("required", pointer(path, r));
+    // Own properties only: names such as "constructor", "toString" or "__proto__" exist on every object
+    // through the prototype chain and must neither satisfy `required` nor pass as a declared property.
+    for (const r of schema.required ?? []) if (!Object.hasOwn(value, r)) fail("required", pointer(path, r));
     for (const [k, v] of Object.entries(value)) {
-      const sub = schema.properties?.[k];
+      const sub = schema.properties && Object.hasOwn(schema.properties, k) ? schema.properties[k] : undefined;
       if (sub) issues.push(...validateConfig(sub, v, pointer(path, k)));
       else if (schema.additionalProperties === false) fail("additionalProperties", pointer(path, k));
       else if (isObject(schema.additionalProperties)) issues.push(...validateConfig(schema.additionalProperties, v, pointer(path, k)));

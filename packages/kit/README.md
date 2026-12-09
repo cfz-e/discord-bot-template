@@ -27,13 +27,13 @@ Until then, keep changes here generic and covered by `test/`, so the extraction 
 | `interactions.ts` | `verifyInteractionRequest(req, { publicKeyHex })`, `pong()`, `reply()`, `deferReply()`, `interactionUser()`, interaction and response type constants | Discord Interactions |
 | `gateway.ts` | `verifyGatewayRequest(req, opts)`: signature, time window, version, `app_id`, event id in one call; `checkGatewayEventId` (recomputes content-based ids, checks the form `{app_id}:{type}:{session}:{seq}` of the session-based ids of `GUILD_MEMBER_ADD` and the reaction events), `deriveGatewayEventId` (content-based types only); `GATEWAY_EVENT_TYPES`, `GATEWAY_SESSION_EVENT_TYPES` | gateway protocol v1 §2–§4 |
 | `commands.ts` | `registerCommands({ applicationId, botToken, commands, guildId? })` (bulk overwrite), command types | Discord application commands |
-| `rest.ts` | `createDiscordRest({ botToken })`; errors carry `status` and, for 429/5xx, `retryAfterSeconds` (js-module delayed redelivery) | js-module v1 §3.2 |
+| `rest.ts` | `createDiscordRest({ botToken })`; errors carry `status` and, for 429 (Retry-After, or 5 seconds without one) and for 5xx that send Retry-After, `retryAfterSeconds` of at least 1 (js-module delayed redelivery). A 5xx without the header carries none, so it counts as an ordinary failed delivery. Error messages name the route without ids or interaction tokens | js-module v1 §3.2 |
 | `requirements.ts` | `Requirements` type (with `GatewayRule` and `GatewayTracking` for `gateway.rules` / `gateway.tracking`), `defineRequirements`, `PERMISSION_BITS` / `permissionsBitfield`, `GatewayIntents` | requirements v1, gateway filter rules v1 §1, §5 |
 | `config-schema.ts` | `secret()`, `generated()`, `platformFilled()`, `PATTERNS`, and `validateConfig(schema, value)`: validates with the same schema object that is published, reporting location + keyword only (never values) | config-schema v1 |
-| `js-module.ts` | `Ports`, `App`, `Job`, `SqlExecutor`, `Logger` types | js-module v1 §3–§4 |
+| `js-module.ts` | `Ports` (with the optional `renderPage` port and `RenderedPage`), `App` (`fetch(req, ctx?)` with `RequestContext` for `ctx.waitUntil`), `Job`, `SqlExecutor`, `Logger` types | js-module v1 §3–§4 |
 | `http.ts` | `json()`, `textResponse()`, `readBody()` (size-limited raw bytes), `parseJsonBytes()` | |
 
-`validateConfig` implements a subset of JSON Schema (`type`, `properties`, `required`, `additionalProperties`, `items`, length, range, `pattern`, `enum`, `const`, `uniqueItems`). It throws on any other keyword, so a rule can never be skipped silently.
+`validateConfig` implements a subset of JSON Schema (`type`, `properties`, `required`, `additionalProperties`, `items`, length, range, `pattern`, `enum`, `const`, `uniqueItems`). It throws on any other keyword, so a rule can never be skipped silently. Property names are matched as own properties only, so a key such as `constructor` or `__proto__` is an additional property like any other. The annotations `x-secret`, `x-generate`, `x-platform-filled` and `x-toggle` do not change validation; an `x-toggle` (config-schema v1 §9) that is not `true` on a boolean with a boolean default, or that is combined with one of the other three, throws when the field is validated.
 
 ## Tests
 
