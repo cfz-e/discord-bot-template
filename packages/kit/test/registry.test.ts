@@ -51,11 +51,64 @@ describe("registerCommands", () => {
     expect((err as DiscordHttpError).retryAfterSeconds).toBeUndefined();
   });
 
-  it("429 and 5xx set retryAfterSeconds, capped", async () => {
+  it("429 and 5xx with a Retry-After header set retryAfterSeconds, capped", async () => {
     const rest429 = createDiscordRest({ botToken: TOKEN, maxRetryAfterSeconds: 30, fetch: fakeFetch(() => new Response("", { status: 429, headers: { "retry-after": "2.5" } })).impl });
     await expect(rest429.request("GET", "/x")).rejects.toMatchObject({ retryAfterSeconds: 3 });
     const rest503 = createDiscordRest({ botToken: TOKEN, maxRetryAfterSeconds: 30, fetch: fakeFetch(() => new Response("", { status: 503, headers: { "retry-after": "999" } })).impl });
     await expect(rest503.request("GET", "/x")).rejects.toMatchObject({ retryAfterSeconds: 30 });
+  });
+
+  /** The error a request rejects with; a request that succeeds fails the test. */
+  const rejection = (request: Promise<unknown>): Promise<DiscordHttpError> =>
+    request.then(
+      () => {
+        throw new Error("expected the request to fail");
+      },
+      (e: unknown) => e as DiscordHttpError,
+    );
+
+  const failing = (status: number, retryAfter?: string) =>
+    rejection(
+      createDiscordRest({
+        botToken: TOKEN,
+        maxRetryAfterSeconds: 30,
+        fetch: fakeFetch(() => new Response("", { status, ...(retryAfter !== undefined ? { headers: { "retry-after": retryAfter } } : {}) })).impl,
+      }).request("GET", "/x"),
+    );
+
+  it("a 5xx without a usable Retry-After header is an ordinary failure, not a delayed redelivery", async () => {
+    for (const header of [undefined, "", "soon", "-1", "Wed, 21 Oct 2026 07:28:00 GMT"]) {
+      const err = await failing(503, header);
+      expect(err, String(header)).toBeInstanceOf(DiscordHttpError);
+      expect(err.status).toBe(503);
+      expect(err.retryAfterSeconds, String(header)).toBeUndefined();
+    }
+  });
+
+  it("a 429 without a usable Retry-After header waits the default 5 seconds", async () => {
+    for (const header of [undefined, "", "soon", "-1"]) {
+      expect((await failing(429, header)).retryAfterSeconds, String(header)).toBe(5);
+    }
+  });
+
+  it("Retry-After below one second is raised to 1, so a redelivery is never immediate", async () => {
+    expect((await failing(429, "0")).retryAfterSeconds).toBe(1);
+    expect((await failing(503, "0")).retryAfterSeconds).toBe(1);
+    expect((await failing(429, "0.2")).retryAfterSeconds).toBe(1);
+    expect((await failing(503, "12")).retryAfterSeconds).toBe(12);
+  });
+
+  it("error messages carry neither interaction tokens nor ids", async () => {
+    const rest = createDiscordRest({ botToken: TOKEN, fetch: fakeFetch(() => new Response("{}", { status: 404 })).impl });
+    const edit = await rejection(rest.request("PATCH", "/webhooks/123456789012345678/abc.DEF-token/messages/@original", {}));
+    expect(edit.message).toBe("Discord PATCH /webhooks/:id/:token/messages/@original failed with HTTP 404");
+    expect(edit.message).not.toContain("abc.DEF-token");
+    expect(edit.message).not.toContain("123456789012345678");
+    const callback = await rejection(rest.request("POST", "/interactions/123456789012345678/abc.DEF-token/callback?with_response=true", {}));
+    expect(callback.message).toBe("Discord POST /interactions/:id/:token/callback?with_response=true failed with HTTP 404");
+    // A webhook addressed without a token keeps its shape.
+    const webhook = await rejection(rest.request("GET", "/webhooks/123456789012345678"));
+    expect(webhook.message).toBe("Discord GET /webhooks/:id failed with HTTP 404");
   });
 });
 
@@ -111,5 +164,35 @@ describe("config schema helpers", () => {
 
   it("validateConfig refuses keywords it does not implement instead of skipping them", () => {
     expect(() => validateConfig({ type: "string", format: "uri" } as JsonSchema, "x")).toThrow("unsupported keyword format");
+  });
+
+  it("validateConfig looks at own properties only, never at names every object inherits", () => {
+    const closed: JsonSchema = { type: "object", properties: { a: { type: "string" } }, additionalProperties: false };
+    expect(validateConfig(closed, { a: "x", constructor: 1 })).toEqual([{ path: "/constructor", keyword: "additionalProperties" }]);
+    expect(validateConfig(closed, { a: "x", toString: "y" })).toEqual([{ path: "/toString", keyword: "additionalProperties" }]);
+    // JSON.parse creates an own property named __proto__, as a configuration read from JSON would have.
+    expect(validateConfig(closed, JSON.parse('{"a":"x","__proto__":{"b":1}}'))).toEqual([{ path: "/__proto__", keyword: "additionalProperties" }]);
+    expect(validateConfig({ type: "object", required: ["toString"] }, {})).toEqual([{ path: "/toString", keyword: "required" }]);
+    expect(validateConfig({ type: "object", required: ["toString"] }, { toString: "own" })).toEqual([]);
+    // Without additionalProperties: false, an undeclared key with an inherited name is simply not validated.
+    expect(validateConfig({ type: "object", properties: { a: { type: "string" } } }, { constructor: 1 })).toEqual([]);
+  });
+
+  it("validateConfig accepts x-toggle on a boolean with a boolean default, and refuses it anywhere else", () => {
+    const withSwitch = (sub: JsonSchema): JsonSchema => ({ type: "object", additionalProperties: false, properties: { deleteReply: sub } });
+    const good: JsonSchema = { title: "Delete reply", type: "boolean", default: true, "x-toggle": true };
+    expect(validateConfig(withSwitch(good), { deleteReply: false })).toEqual([]);
+    expect(validateConfig(withSwitch(good), {})).toEqual([]);
+    // It does not change validation: the value still has to be a boolean.
+    expect(validateConfig(withSwitch(good), { deleteReply: "yes" })).toEqual([{ path: "/deleteReply", keyword: "type" }]);
+    const bad: JsonSchema[] = [
+      { type: "string", default: "on", "x-toggle": true },
+      { type: "boolean", "x-toggle": true },
+      { type: "boolean", default: "true", "x-toggle": true },
+      { type: "boolean", default: true, "x-toggle": false } as unknown as JsonSchema,
+      secret({ type: "boolean", default: true, "x-toggle": true }),
+      platformFilled("deployment.public_url", { type: "boolean", default: true, "x-toggle": true }),
+    ];
+    for (const sub of bad) expect(() => validateConfig(withSwitch(sub), { deleteReply: true }), JSON.stringify(sub)).toThrow("x-toggle must be true");
   });
 });
