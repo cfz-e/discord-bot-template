@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { SqlExecutor } from "discord-bot-kit";
 import { createApp } from "../src/app.js";
 import { EVENT_ID_RETENTION_MS, MAX_ENQUEUE_DELAY_SECONDS } from "../src/limits.js";
 import { APP_ID, FAKE_BOT_TOKEN, newTestKey, sqliteWithMigrations, testConfig, testPorts, type TestKey } from "./support.js";
@@ -44,12 +45,12 @@ async function gatewayRequest(key: TestKey, body: unknown): Promise<Request> {
   });
 }
 
-async function setup(fetchImpl?: typeof fetch) {
+async function setup(fetchImpl?: typeof fetch, wrapSql: (sql: SqlExecutor) => SqlExecutor = (sql) => sql) {
   const interactions = await newTestKey();
   const gateway = await newTestKey();
   const { sql, db } = sqliteWithMigrations();
   let now = NOW_MS;
-  const { ports, jobs, logs } = testPorts(sql, () => now, fetchImpl ? { fetch: fetchImpl } : {});
+  const { ports, jobs, logs } = testPorts(wrapSql(sql), () => now, fetchImpl ? { fetch: fetchImpl } : {});
   const app = createApp(testConfig({ interactionsKey: interactions.publicKeyHex, gatewayKey: gateway.publicKeyHex }), ports, { gateway: true });
   return { app, db, jobs, logs, gateway, setNow: (ms: number) => (now = ms) };
 }
@@ -64,6 +65,8 @@ function recordingFetch(responses: (() => Response)[]) {
   }) as typeof fetch;
   return { calls, impl };
 }
+
+const COUNT_EVENT_IDS = "SELECT COUNT(*) AS n FROM gateway_events";
 
 describe("/gateway-events", () => {
   it("a mention is acknowledged at once and queued as a job", async () => {
@@ -88,9 +91,71 @@ describe("/gateway-events", () => {
     expect((calls[0]!.init.headers as Record<string, string>).authorization).toBe(`Bot ${FAKE_BOT_TOKEN}`);
     expect(JSON.parse(calls[0]!.init.body as string)).toEqual({
       content: "Hi! You mentioned me.",
+      nonce: "100000000000000101",
+      enforce_nonce: true,
       message_reference: { message_id: "100000000000000101", fail_if_not_exists: false },
       allowed_mentions: { parse: [], replied_user: false },
     });
+  });
+
+  it("records the event id only after the reply was sent, so a delivery that dies first is redelivered and replies", async () => {
+    const recordedWhileReplying: unknown[] = [];
+    let countEventIds = (): unknown => undefined;
+    const { calls, impl } = recordingFetch([
+      () => {
+        throw new TypeError("connection lost"); // the first delivery never gets as far as Discord
+      },
+      () => {
+        recordedWhileReplying.push(countEventIds());
+        return new Response(JSON.stringify({ id: "1" }), { status: 200 });
+      },
+    ]);
+    const { app, db, jobs, gateway } = await setup(impl);
+    countEventIds = () => db.prepare(COUNT_EVENT_IDS).get();
+    await app.fetch(await gatewayRequest(gateway, envelope()));
+    await expect(app.handleJob!(jobs[0]!)).rejects.toThrow("connection lost");
+    expect(db.prepare(COUNT_EVENT_IDS).get()).toEqual({ n: 0 });
+    await app.handleJob!(jobs[0]!);
+    expect(recordedWhileReplying).toEqual([{ n: 0 }]);
+    expect(db.prepare(COUNT_EVENT_IDS).get()).toEqual({ n: 1 });
+    expect(calls).toHaveLength(2);
+  });
+
+  it("a delivery that replied but could not record the event id repeats the reply with the same nonce", async () => {
+    const ok = () => new Response(JSON.stringify({ id: "1" }), { status: 200 });
+    const { calls, impl } = recordingFetch([ok, ok]);
+    let databaseDown = true;
+    const { app, db, jobs, gateway } = await setup(impl, (sql) => ({
+      execute: async (text, params) => {
+        if (databaseDown && /^\s*INSERT INTO gateway_events\b/i.test(text)) throw new Error("database unavailable");
+        return sql.execute(text, params);
+      },
+      batch: (statements) => sql.batch(statements),
+    }));
+    await app.fetch(await gatewayRequest(gateway, envelope()));
+    await expect(app.handleJob!(jobs[0]!)).rejects.toThrow("database unavailable");
+    expect(db.prepare(COUNT_EVENT_IDS).get()).toEqual({ n: 0 });
+    databaseDown = false;
+    await app.handleJob!(jobs[0]!);
+    // Discord answers the second request with the message it already created for this nonce.
+    const bodies = calls.map((c) => JSON.parse(c.init.body as string) as { nonce?: unknown; enforce_nonce?: unknown });
+    expect(bodies).toHaveLength(2);
+    expect(bodies.map((b) => [b.nonce, b.enforce_nonce])).toEqual([["100000000000000101", true], ["100000000000000101", true]]);
+    expect(db.prepare(COUNT_EVENT_IDS).get()).toEqual({ n: 1 });
+    await app.handleJob!(jobs[0]!);
+    expect(calls).toHaveLength(2);
+  });
+
+  it("replies to different messages carry different nonces", async () => {
+    const ok = () => new Response(JSON.stringify({ id: "1" }), { status: 200 });
+    const { calls, impl } = recordingFetch([ok, ok]);
+    const { app, jobs, gateway } = await setup(impl);
+    await app.fetch(await gatewayRequest(gateway, envelope()));
+    await app.fetch(await gatewayRequest(gateway, envelope({ messageId: "100000000000000102" })));
+    for (const job of jobs) await app.handleJob!(job);
+    const nonces = calls.map((c) => (JSON.parse(c.init.body as string) as { nonce: string }).nonce);
+    expect(nonces).toEqual(["100000000000000101", "100000000000000102"]);
+    for (const nonce of nonces) expect(nonce.length).toBeLessThanOrEqual(25);
   });
 
   it("a rate-limited reply asks for a delayed redelivery and can then succeed", async () => {
@@ -104,6 +169,8 @@ describe("/gateway-events", () => {
     expect(err?.retryAfterSeconds).toBe(MAX_ENQUEUE_DELAY_SECONDS);
     expect(err?.message).not.toContain(FAKE_BOT_TOKEN);
     await app.handleJob!(jobs[0]!);
+    expect(calls).toHaveLength(2);
+    await app.handleJob!(jobs[0]!); // recorded by now: a further delivery does nothing
     expect(calls).toHaveLength(2);
   });
 

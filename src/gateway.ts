@@ -55,9 +55,21 @@ function isMentionReplyPayload(p: JsonValue): p is MentionReplyPayload {
 }
 
 /**
- * Replies to the mentioning message. Event ids are claimed in `gateway_events` first, so a job that is
- * delivered twice replies once (§4.4). On failure the claim is released and the error rethrown, so the
- * queue retries; Discord 429/5xx errors carry retryAfterSeconds (js-module v1 §3.2).
+ * Replies to the mentioning message, then records the event id in `gateway_events`, so a job that is
+ * delivered again later does nothing (gateway protocol v1 §4 obligation 4).
+ *
+ * The id is recorded only after Discord accepted the reply: a delivery that dies before that leaves
+ * nothing behind, and the redelivery (at-least-once, requirements v1 §5) sends the reply. Recording
+ * first would lose the reply for good whenever the process stops between the two steps.
+ *
+ * What remains is a delivery that dies after the reply but before the id is recorded, and two
+ * deliveries running at once. Both send the request again, so it carries a nonce derived from the
+ * event with `enforce_nonce`: Discord then returns the message it already created for that nonce
+ * instead of posting a second one. Discord only remembers a nonce for a few minutes, so a redelivery
+ * later than that can still reply twice; a reply that must never repeat needs its own durable state.
+ *
+ * A failed request rejects, so the queue retries; Discord 429 errors (and 5xx with a Retry-After
+ * header) carry retryAfterSeconds (js-module v1 §3.2).
  */
 export async function handleMentionReplyJob(job: Job, ctx: Context): Promise<void> {
   if (!isMentionReplyPayload(job.payload)) {
@@ -65,20 +77,21 @@ export async function handleMentionReplyJob(job: Job, ctx: Context): Promise<voi
     return;
   }
   const { eventId, channelId, messageId } = job.payload;
-  const claim = await ctx.sql.execute("INSERT INTO gateway_events (id, processed_at) VALUES (?, ?) ON CONFLICT (id) DO NOTHING", [eventId, ctx.now()]);
-  if (claim.changes === 0) return; // already handled
+  const seen = await ctx.sql.execute("SELECT 1 AS seen FROM gateway_events WHERE id = ? LIMIT 1", [eventId]);
+  if (seen.rows.length > 0) return; // already handled
 
   const rest = createDiscordRest({ botToken: ctx.config.discord.botToken, fetch: ctx.fetch, maxRetryAfterSeconds: MAX_ENQUEUE_DELAY_SECONDS });
-  try {
-    await rest.request("POST", `/channels/${channelId}/messages`, {
-      content: "Hi! You mentioned me.",
-      message_reference: { message_id: messageId, fail_if_not_exists: false },
-      allowed_mentions: { parse: [], replied_user: false },
-    });
-  } catch (err) {
-    await ctx.sql.execute("DELETE FROM gateway_events WHERE id = ?", [eventId]).catch(() => undefined);
-    throw err;
-  }
+  await rest.request("POST", `/channels/${channelId}/messages`, {
+    content: "Hi! You mentioned me.",
+    // The event id of a MESSAGE_CREATE is `{app_id}:MESSAGE_CREATE:{message id}` (gateway protocol v1 §3),
+    // so the message id names the event within this bot, and at 1–20 digits it fits Discord's limit of
+    // 25 characters for a nonce, which the whole event id does not.
+    nonce: messageId,
+    enforce_nonce: true,
+    message_reference: { message_id: messageId, fail_if_not_exists: false },
+    allowed_mentions: { parse: [], replied_user: false },
+  });
+  await ctx.sql.execute("INSERT INTO gateway_events (id, processed_at) VALUES (?, ?) ON CONFLICT (id) DO NOTHING", [eventId, ctx.now()]);
 }
 
 /** Scheduled run: forget event ids older than the retention period. */
