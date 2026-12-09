@@ -5,7 +5,7 @@ A minimal Discord bot that follows [discord-bot-spec](https://github.com/cfz-e/d
 What you get:
 
 - `/ping`: a slash command over Discord's Interactions endpoint (Ed25519 signature check, ephemeral reply, a counter in SQL).
-- An optional Gateway example: when someone @-mentions the bot, it replies. The bot declares which events it wants as a filter rule in `requirements.json`; they arrive from the platform's forwarder as signed [gateway protocol v1](https://github.com/cfz-e/discord-bot-spec/blob/master/spec/gateway-protocol/v1.md) requests, are queued, and answered by a job, with deduplication by event id.
+- An optional Gateway example: when someone @-mentions the bot, it replies. The bot declares which events it wants as a filter rule in `requirements.json`; they arrive from the platform's forwarder as signed [gateway protocol v1](https://github.com/cfz-e/discord-bot-spec/blob/master/spec/gateway-protocol/v1.md) requests, are queued, and answered by a job, with deduplication by event id: the job records the id once the reply is sent, and sends the reply with a nonce so that Discord drops a repeat when a delivery is retried in between.
 - A build that generates `dist/requirements.json` and `dist/config.schema.json` from the code, and a self-contained `dist/bundle.mjs`.
 - `packages/kit/`: the helpers the bot uses, as an npm workspace package named `discord-bot-kit` (see [packages/kit/README.md](packages/kit/README.md)).
 
