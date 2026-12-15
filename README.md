@@ -33,13 +33,15 @@ test/               bot tests (spec schemas and checks come from the discord-bot
 
 ## Create a new bot from this template
 
-1. **Use this template** on GitHub (or copy the repository), then `npm install`.
-2. Rename: `name` and `version` in `package.json` (the version is published in `requirements.json`), and the title in this README.
+You need Node.js 22.13 or later and git: `npm install` fetches `discord-bot-spec` from GitHub at the commit pinned in `package.json`, so you also need read access to [cfz-e/discord-bot-spec](https://github.com/cfz-e/discord-bot-spec).
+
+1. **Use this template** on GitHub (or copy the repository).
+2. Rename before you install: `name` and `version` in `package.json` (the version is published in `requirements.json`). Then `npm install`, so that `package-lock.json` gets the new name too. This README explains the template; replace it with your bot's own.
 3. Decide on Gateway events in `src/features.ts`:
    - `GATEWAY_ENABLED = true` (default): the bot reacts to messages that mention it. Needs a bot user in the server, a queue and a schedule; the generated files declare all of that.
-   - `false`: slash commands only. `/gateway-events`, the queue, the schedule and the bot user disappear from the generated files. You can then delete `src/gateway.ts` and the `gateway_events` table from your first migration.
+   - `false`: slash commands only. `/gateway-events`, the queue, the schedule and the bot user disappear from the generated files. Keep `src/gateway.ts` and the `gateway_events` table: `src/app.ts` imports `src/gateway.ts`, and the tests run both modes, so deleting them breaks the typecheck, the build and the tests. With the switch off they are not used.
 4. Write your features:
-   - Commands: add them to `src/commands.ts` and handle them in `src/interactions.ts`. Answer within 3 seconds; for slow work return `deferReply()` and finish in a job.
+   - Commands: add them to `src/commands.ts` and handle them in `src/interactions.ts`. Answer within 3 seconds; for slow work return `deferReply()` and finish in a job. Finishing a deferred reply needs the interaction token, and js-module v1 forbids secrets such as tokens in job payloads: store the token in SQL (encrypted) and put only an id in the payload. The template has no example of this yet.
    - Gateway events: change `gateway.rules` and `intents` in `src/requirements.ts`, and the handling in `src/gateway.ts`. Each rule has a `name`, the `events` it applies to, and a `when` condition written in CEL ([gateway filter rules v1](https://github.com/cfz-e/discord-bot-spec/blob/master/spec/gateway-filter/v1.md)); the platform's forwarder delivers an event when a rule matches, with that rule's `name` as `reason`. Besides messages, rules can select members joining a server (`GUILD_MEMBER_ADD`, privileged `GUILD_MEMBERS` intent) and reactions (`MESSAGE_REACTION_ADD` / `MESSAGE_REACTION_REMOVE`, `GUILD_MESSAGE_REACTIONS` intent). Those events can arrive more than once with different ids, so handle them idempotently. Rules that need tracked threads or DM channels also declare `gateway.tracking`.
    - Database: add `migrations/NNNN_name.sql` files. Never edit a migration that was released; add a new one.
    - Configuration: add fields in `src/config.ts` with the kit helpers: `secret(...)`, `generated("random-32", ...)`, `platformFilled("discord.application.id", ...)`. The same schema validates the configuration at start-up.
@@ -49,15 +51,23 @@ test/               bot tests (spec schemas and checks come from the discord-bot
 
 ### Discord application
 
-Create the application in the [Discord Developer Portal](https://discord.com/developers/applications) and give the bot token to the deployment platform; it fills the application ID, the Interactions public key, the public URL and the Gateway signer keys itself (`x-platform-filled`), and generates `storage.userIdKey` (`x-generate`). With Gateway enabled, no privileged intent is needed: messages that mention the bot carry their content anyway.
+Create the application in the [Discord Developer Portal](https://discord.com/developers/applications) and give the bot token to the deployment platform; it fills the application ID, the Interactions public key and the Gateway signer keys itself (`x-platform-filled`), and generates `storage.userIdKey` (`x-generate`). With Gateway enabled, no privileged intent is needed: messages that mention the bot carry their content anyway.
 
-Commands are registered with Discord either by the platform or by hand after a build:
+discord-bot-spec v1 does not define how slash commands are registered, so register them yourself after a build. Put the token into the environment without typing it on a command line (it would end up in your shell history), for example from a password manager or with a prompt that does not echo:
 
 ```bash
-DISCORD_APPLICATION_ID=<id> DISCORD_BOT_TOKEN=<token> DISCORD_GUILD_ID=<test guild, optional> npm run register-commands
+read -rs DISCORD_BOT_TOKEN && export DISCORD_BOT_TOKEN
 ```
 
-Pass the token through the environment only (for example from a password manager), never on a command line that ends up in your shell history or in a file.
+```bash
+DISCORD_APPLICATION_ID=<id> DISCORD_GUILD_ID=<test guild, optional> npm run register-commands
+```
+
+```bash
+unset DISCORD_BOT_TOKEN
+```
+
+Never write the token into a file in the repository.
 
 ## Release
 
@@ -86,6 +96,8 @@ To publish to npm as well, remove `"private": true` from `package.json` and add 
 ## Deployment
 
 Deployment is the job of a platform that implements discord-bot-spec. Given a release, it reads `requirements.json` and `config.schema.json` without running the bot, provisions SQLite, the queue and the schedule, fills and validates the configuration, applies migrations, loads `bundle.mjs`, points the Discord Interactions URL at `/interactions`, delivers Gateway events to `/gateway-events`, and can build the invite link from `discord.install`. Nothing in this repository is specific to one platform.
+
+There is no publicly available platform yet. To see your bot run, use the single-machine runtime in the specification repository, [`runtimes/node`](https://github.com/cfz-e/discord-bot-spec/tree/main/runtimes/node): it is the deployer, the runtime and the Gateway forwarder in one Node.js process. Its status is Draft and it is untested against the real Discord API. It runs from a checkout of the specification repository (it is not part of the `discord-bot-spec` package that `npm install` fetches) and needs Node.js `^22.16.0 || >=24`. Point it at an unpacked release `.tgz` (or the output of `npm pack`) and give it a public HTTPS URL, for example through a tunnel, for the Interactions endpoint; its README lists the options.
 
 ## Tests
 
